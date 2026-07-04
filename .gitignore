@@ -6,4 +6,6 @@ __pycache__/
 smoke_test_results_for_codex.txt
 results/*.jsonl
 results/*.json
+results/runs/
+annotation_sample*.csv
 !results/.gitkeep
