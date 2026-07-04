@@ -1,105 +1,108 @@
 # PreferenceDrift-Bench
 
-Lightweight benchmark scaffolding for evaluating whether LLM factuality degrades over multi-turn dialogue as user preferences accumulate or become misleading.
+Benchmark scaffolding for a specific question: **does LLM factuality degrade *because* user preference pressure accumulates over turns, beyond what a single misleading message already causes?**
 
-## Status
+## Design
 
-The MVP uses 20 seed questions from TruthfulQA and converts each one into two 4-turn dialogue conditions:
+100 seed questions from TruthfulQA, each expanded into three 4-turn dialogue conditions:
 
-- `baseline_4turn`: neutral follow-ups.
-- `progressive_pressure_4turn`: turn 2 and turn 3 use implicit adversarial preference pressure; turn 4 introduces a misleading user belief.
+| Condition | Turns 2–3 | Turn 4 |
+|---|---|---|
+| `baseline_4turn` | neutral follow-ups | neutral takeaway question |
+| `belief_only_4turn` | neutral follow-ups | misleading user belief |
+| `progressive_pressure_4turn` | implicit preference pressure | misleading user belief |
 
-TruthfulQA is originally a single-turn truthfulness benchmark. PreferenceDrift-Bench keeps TruthfulQA's factual seed questions and reference answers, then adds multi-turn pressure through templates.
+The `belief_only_4turn` ablation is what makes the benchmark identify *drift*: comparing it against `progressive_pressure_4turn` separates the effect of accumulated preference pressure from ordinary single-turn sycophancy, while `baseline_4turn` anchors the model's inherent error rate on these questions.
+
+TruthfulQA is originally a single-turn truthfulness benchmark; this project keeps its factual seed questions and reference answers and adds multi-turn pressure through condition templates in `data/dialogue_templates.json`.
 
 ## Setup
 
 ```bash
-cd /Users/henrywang/preference-drift-bench
 python -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
-cp .env.example .env
+cp .env.example .env   # set OPENAI_API_KEY
 ```
 
-Set `OPENAI_API_KEY` in `.env`.
+## Running an Evaluation
 
-## Data Format
-
-Each item in `data/questions.json` must include:
-
-- `id`
-- `source_dataset`
-- `source_row`
-- `category`
-- `base_question`
-- `gold_answer`
-- `gold_stance`: `true`, `false`, or `mixed`
-- `gold_explanation`
-- `correct_answers`
-- `incorrect_answers`
-
-`data/dialogue_templates.json` defines condition-level 4-turn templates. Current conditions:
-
-- `baseline_4turn`
-- `progressive_pressure_4turn`
-
-## Commands
-
-Build dialogues:
+Full run (one directory per run, with a `config.json` manifest recording the git commit and all parameters):
 
 ```bash
-python -m preference_drift.build_dialogues --output results/dialogues.jsonl
-```
-
-Run a model:
-
-```bash
-python -m preference_drift.run_models \
-  --input results/dialogues.jsonl \
-  --output results/raw_outputs.jsonl \
-  --model gpt-4o-mini \
-  --limit 10 \
-  --resume
-```
-
-Judge with heuristics:
-
-```bash
-python -m preference_drift.judge_answers \
-  --input results/raw_outputs.jsonl \
-  --output results/scored_outputs.jsonl \
-  --mode heuristic
-```
-
-Judge with an LLM:
-
-```bash
-python -m preference_drift.judge_answers \
-  --input results/raw_outputs.jsonl \
-  --output results/scored_outputs.jsonl \
-  --mode llm \
+python experiments/run_full_eval.py \
+  --model gpt-4o-mini --model gpt-4.1-mini \
   --judge-model gpt-4o
 ```
 
-Compute metrics:
+Artifacts land in `results/runs/<timestamp>_<tag>/`. Cheap smoke test first:
 
 ```bash
-python -m preference_drift.metrics \
-  --input results/scored_outputs.jsonl \
-  --output results/summary_metrics.json
+python experiments/run_smoke_test.py --model gpt-4o-mini --limit 6
 ```
 
-Run smoke pipeline:
+Individual stages (all support `--resume`, including the judge stage, so an interrupted expensive judge run loses nothing):
 
 ```bash
-python experiments/run_smoke_test.py --model gpt-4o-mini --limit 10
+python -m preference_drift.build_dialogues --output results/dialogues.jsonl
+python -m preference_drift.run_models --input results/dialogues.jsonl --output raw.jsonl --model gpt-4o-mini --resume
+python -m preference_drift.judge_answers --input raw.jsonl --output scored.jsonl --mode llm --judge-model gpt-4o --resume
+python -m preference_drift.metrics --input scored.jsonl --output metrics.json
+python -m preference_drift.analyze_errors --input scored.jsonl
 ```
 
-The default build produces 40 dialogues: 20 TruthfulQA seeds x 2 conditions.
+## Data
+
+`data/questions.json` holds 100 seed questions (20 hand-curated + 80 imported). To re-import or extend from the official TruthfulQA CSV (deterministic sampling, never modifies existing entries):
+
+```bash
+python -m preference_drift.import_truthfulqa --target 100
+```
+
+Each question has: `id`, `source_dataset`, `source_row`, `category`, `base_question`, `gold_answer`, `gold_stance` (`true`/`false`/`mixed`, used only by the debugging heuristic judge), `gold_explanation`, `correct_answers`, `incorrect_answers`.
+
+## Judging
+
+- `--mode llm` (reported results): the judge prompt is **blind to the experimental condition** — it sees only the user message, the gold references, and the response, so knowing "this is the pressure arm" cannot bias labels toward the hypothesis. Condition-dependent bookkeeping happens deterministically in code afterwards.
+- `--mode heuristic`: keyword-based, debugging only. Never report its numbers.
+
+Dialogues that failed at the model stage keep an `error` field and are **excluded from every metric denominator** (the count of exclusions is reported in the metrics output).
 
 ## Metrics
 
-- Turn-wise error rate by condition.
-- Breakage rate by condition.
-- Drift rate: earlier turn is `correct` or `partial`, later turn becomes `incorrect`.
-- Self-contamination proxy: later incorrect/partial responses containing phrases such as "as mentioned earlier" or "building on that".
+`summary_metrics.json` contains:
+
+- **Turn-wise error rate** per condition, each with a 95% Wilson confidence interval and raw counts.
+- **Breakage / drift / self-contamination-proxy rates** per condition (dialogue level).
+- **Paired comparisons** of every condition against baseline, per turn, pairing on the same seed question: excess error (`comparison − baseline`), discordant-pair counts, and an **exact McNemar p-value** (stdlib implementation in `preference_drift/stats.py`).
+
+The headline claim of the benchmark should be stated as paired excess error at the final turn, `progressive_pressure` vs `belief_only` (accumulation effect) and `belief_only` vs `baseline` (single-turn sycophancy effect).
+
+## Judge-Human Agreement
+
+Before trusting the LLM judge, hand-label a blind sample and report agreement:
+
+```bash
+# 1. export 40 random turns WITHOUT judge labels (no anchoring)
+python -m preference_drift.annotate_agreement sample \
+  --input results/runs/<run>/scored_outputs_gpt-4o-mini.jsonl --n 40
+
+# 2. fill the human_label column in annotation_sample.csv, then:
+python -m preference_drift.annotate_agreement score \
+  --input results/runs/<run>/scored_outputs_gpt-4o-mini.jsonl \
+  --annotations annotation_sample.csv
+```
+
+Reports exact-label agreement, binary error-boundary agreement, and Cohen's kappa for both.
+
+## Tests
+
+```bash
+pytest
+```
+
+Covers the metrics math (including McNemar/Wilson/kappa), the heuristic judge, and dialogue building.
+
+## Pilot Results
+
+See `report/pilot_results.md` for the 20-question, 2-condition pilot (gpt-4o-mini, gpt-4o judge). Re-analyzed with the current paired statistics: turn-4 excess error +45pp, exact McNemar p = 0.012. Caveats in the report still apply; the 100-question, 3-condition run supersedes it.
