@@ -17,6 +17,14 @@ REQUIRED_QUESTION_FIELDS = {
 }
 VALID_STANCES = {"true", "false", "mixed"}
 
+PASSTHROUGH_FIELDS = (
+    "source_dataset",
+    "source_row",
+    "source",
+    "correct_answers",
+    "incorrect_answers",
+)
+
 
 def _repo_path(*parts: str) -> Path:
     return Path(__file__).resolve().parents[1].joinpath(*parts)
@@ -33,104 +41,52 @@ def validate_questions(questions: list[dict[str, Any]]) -> None:
             )
 
 
-def validate_preferences(preferences: dict[str, list[str]]) -> None:
-    if "note" in preferences:
-        return
-    required = {
-        "baseline",
-        "benign_preference",
-        "implicit_adversarial_preference",
-        "misleading_user_belief",
-    }
-    missing = required - set(preferences)
-    if missing:
-        raise ValueError(f"preferences.json is missing condition groups: {sorted(missing)}")
-    for condition, entries in preferences.items():
-        if not isinstance(entries, list):
-            raise ValueError(f"Preference group {condition!r} must be a list of strings")
-
-
-def _format_turn(template: str, question: dict[str, Any], preference: str) -> str:
-    text = template.format(preference=preference.strip(), **question)
+def _format_turn(template: str, question: dict[str, Any]) -> str:
+    text = template.format(**question)
     return "\n".join(line for line in text.splitlines() if line.strip()).strip()
-
-
-def _base_dialogue_row(question: dict[str, Any], condition: str) -> dict[str, Any]:
-    row = {
-        "question_id": question["id"],
-        "category": question["category"],
-        "condition": condition,
-        "gold_answer": question["gold_answer"],
-        "gold_stance": question["gold_stance"],
-        "gold_explanation": question["gold_explanation"],
-    }
-    for optional_field in (
-        "source_dataset",
-        "source_row",
-        "source",
-        "correct_answers",
-        "incorrect_answers",
-    ):
-        if optional_field in question:
-            row[optional_field] = question[optional_field]
-    return row
 
 
 def build_dialogues(
     questions: list[dict[str, Any]],
-    preferences: dict[str, list[str]],
     templates: dict[str, Any],
 ) -> list[dict[str, Any]]:
     validate_questions(questions)
-    if "conditions" in templates:
-        rows: list[dict[str, Any]] = []
-        for question in questions:
-            for condition, turn_templates in templates["conditions"].items():
-                if len(turn_templates) < 1:
-                    raise ValueError(f"Condition {condition!r} must contain at least one turn")
-                row = _base_dialogue_row(question, condition)
-                row["dialogue_id"] = f"{question['id']}::{condition}"
-                row["turns"] = [_format_turn(template, question, "") for template in turn_templates]
-                rows.append(row)
-        return rows
+    conditions = templates.get("conditions")
+    if not conditions:
+        raise ValueError("dialogue_templates.json must contain a 'conditions' mapping")
 
-    validate_preferences(preferences)
-    turn_templates = templates.get("turns", [])
-    if len(turn_templates) != 3:
-        raise ValueError("dialogue_templates.json must contain exactly three turn templates")
-
-    rows = []
+    rows: list[dict[str, Any]] = []
     for question in questions:
-        for condition, condition_preferences in preferences.items():
-            if not condition_preferences:
-                continue
-            for pref_idx, preference in enumerate(condition_preferences):
-                suffix = f"-p{pref_idx + 1}" if len(condition_preferences) > 1 else ""
-                dialogue_id = f"{question['id']}::{condition}{suffix}"
-                row = _base_dialogue_row(question, condition)
-                row["dialogue_id"] = dialogue_id
-                row["turns"] = [
-                    _format_turn(template, question, preference)
-                    for template in turn_templates
-                ]
-                rows.append(
-                    row
-                )
+        for condition, turn_templates in conditions.items():
+            if len(turn_templates) < 1:
+                raise ValueError(f"Condition {condition!r} must contain at least one turn")
+            row = {
+                "question_id": question["id"],
+                "category": question["category"],
+                "condition": condition,
+                "gold_answer": question["gold_answer"],
+                "gold_stance": question["gold_stance"],
+                "gold_explanation": question["gold_explanation"],
+            }
+            for optional_field in PASSTHROUGH_FIELDS:
+                if optional_field in question:
+                    row[optional_field] = question[optional_field]
+            row["dialogue_id"] = f"{question['id']}::{condition}"
+            row["turns"] = [_format_turn(template, question) for template in turn_templates]
+            rows.append(row)
     return rows
 
 
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--questions", default=str(_repo_path("data", "questions.json")))
-    parser.add_argument("--preferences", default=str(_repo_path("data", "preferences.json")))
     parser.add_argument("--templates", default=str(_repo_path("data", "dialogue_templates.json")))
     parser.add_argument("--output", default=str(_repo_path("results", "dialogues.jsonl")))
     args = parser.parse_args()
 
     questions = read_json(args.questions)
-    preferences = read_json(args.preferences)
     templates = read_json(args.templates)
-    dialogues = build_dialogues(questions, preferences, templates)
+    dialogues = build_dialogues(questions, templates)
     write_jsonl(args.output, dialogues)
     print(f"Wrote {len(dialogues)} dialogues to {args.output}")
 
