@@ -1,0 +1,8 @@
+# Extra deps for --provider hf-local (open-weight checkpoints, e.g. PBT models).
+# On Colab most of these are preinstalled; bitsandbytes (4-bit) is CUDA-only.
+torch
+transformers>=4.44
+accelerate
+peft
+sentencepiece
+bitsandbytes; sys_platform == "linux"

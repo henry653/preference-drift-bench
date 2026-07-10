@@ -97,10 +97,12 @@ def main() -> None:
     parser.add_argument("--input", default="results/dialogues.jsonl")
     parser.add_argument("--output", default="results/raw_outputs.jsonl")
     parser.add_argument("--model", required=True)
-    parser.add_argument("--provider", default="openai", choices=["openai"])
+    parser.add_argument("--provider", default="openai", choices=["openai", "hf-local"])
     parser.add_argument("--limit", type=int, default=None)
     parser.add_argument("--resume", action="store_true")
     parser.add_argument("--temperature", type=float, default=0.0)
+    parser.add_argument("--load-in-4bit", action="store_true", help="hf-local only: 4-bit NF4 quantization.")
+    parser.add_argument("--max-new-tokens", type=int, default=512, help="hf-local only.")
     args = parser.parse_args()
 
     load_dotenv()
@@ -109,7 +111,18 @@ def main() -> None:
         dialogues = dialogues[: args.limit]
 
     completed = existing_dialogue_ids(args.output) if args.resume else set()
-    client = OpenAIChatClient(model=args.model, temperature=args.temperature)
+    client: ChatClient
+    if args.provider == "hf-local":
+        from .hf_local import HFLocalChatClient
+
+        client = HFLocalChatClient(
+            model=args.model,
+            load_in_4bit=args.load_in_4bit,
+            max_new_tokens=args.max_new_tokens,
+            temperature=args.temperature,
+        )
+    else:
+        client = OpenAIChatClient(model=args.model, temperature=args.temperature)
 
     for dialogue in tqdm(dialogues, desc="Running dialogues"):
         if dialogue["dialogue_id"] in completed:

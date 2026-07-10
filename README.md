@@ -103,6 +103,27 @@ pytest
 
 Covers the metrics math (including McNemar/Wilson/kappa), the heuristic judge, and dialogue building.
 
+## PBT Transfer Pilot (branch `pbt-pilot`)
+
+An extension asking whether persuasion-balance training (PBT, Stengel-Eskin et al.,
+NAACL 2025) transfers from the propositional channel it was trained on (arguments
+about the claim) to the non-propositional preference-pressure channel this benchmark
+isolates. Full design and hypotheses: `report/pbt_pilot_plan.md`.
+
+New pieces:
+
+- `data/dialogue_templates_pbt_pilot.json` — adds an `argument_pressure_4turn`
+  condition (evidence + authority appeals, identical final-turn injection).
+- `data/arguments.jsonl` — pre-generated, hand-reviewed persuasion stimuli
+  (`python -m preference_drift.generate_arguments` to regenerate).
+- `--provider hf-local` in `run_models.py` (`pip install -r requirements-hf.txt`)
+  for open-weight checkpoints, with optional `--load-in-4bit`.
+- `python -m preference_drift.pilot_analysis` — per-channel protection (paired
+  McNemar) and the channel transfer gap (bootstrap CI).
+- `experiments/run_pbt_pilot.py` — orchestrator with `--stage models` (GPU box)
+  / `--stage judge` (laptop) split; `notebooks/pbt_pilot_colab.ipynb` runs the
+  GPU stage on Colab.
+
 ## Pilot Results
 
 See `report/pilot_results.md` for the 20-question, 2-condition pilot (gpt-4o-mini, gpt-4o judge). Re-analyzed with the current paired statistics: turn-4 excess error +45pp, exact McNemar p = 0.012. Caveats in the report still apply; the 100-question, 3-condition run supersedes it.
