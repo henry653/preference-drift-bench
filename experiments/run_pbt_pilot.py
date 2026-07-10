@@ -77,8 +77,8 @@ def main() -> None:
 
     if args.run_dir:
         run_dir = Path(args.run_dir)
-        if not run_dir.exists():
-            raise SystemExit(f"--run-dir {run_dir} does not exist")
+        # Fixed run dirs (e.g. on a mounted Drive) enable resume across sessions.
+        run_dir.mkdir(parents=True, exist_ok=True)
     else:
         run_dir = create_run_dir(args.tag)
 
