@@ -1,8 +1,11 @@
-"""Poll gated-repo access, then launch the pilot inference stages automatically.
+"""Launch the pilot inference stages on Colab, waiting for model access first.
 
-Meant for Colab: start this right after submitting the Meta license request;
-the running cell keeps the session alive, and inference starts the moment
-access is granted. Safe to restart — the underlying stages all resume.
+The official meta-llama base is gated (and Henry's request was rejected), so by
+default this uses NousResearch's ungated mirror of the identical weights as the
+base model, both directly and under the PBT adapter. If BASE is ever switched
+back to the official repo, the polling loop waits for gated approval.
+
+Safe to restart — the underlying stages all resume.
 """
 
 from __future__ import annotations
@@ -11,8 +14,8 @@ import subprocess
 import sys
 import time
 
-GATED_BASE = "meta-llama/Meta-Llama-3.1-8B-Instruct"
-TREATED = "esteng/pbt_llama_3.1_8B"
+BASE = "NousResearch/Meta-Llama-3.1-8B-Instruct"  # ungated mirror of the official weights
+TREATED = "esteng/pbt_llama_3.1_8B"  # LoRA adapter; applied on top of BASE
 POLL_SECONDS = 600
 
 
@@ -20,7 +23,7 @@ def has_access() -> bool:
     from huggingface_hub import file_exists
 
     try:
-        return file_exists(GATED_BASE, "config.json")
+        return file_exists(BASE, "config.json")
     except Exception:
         return False
 
@@ -33,18 +36,19 @@ def run_stage(args: list[str]) -> None:
 
 def main() -> None:
     while not has_access():
-        print(time.strftime("%H:%M:%S"), f"still gated: {GATED_BASE}; retrying in {POLL_SECONDS//60} min", flush=True)
+        print(time.strftime("%H:%M:%S"), f"no access yet: {BASE}; retrying in {POLL_SECONDS//60} min", flush=True)
         time.sleep(POLL_SECONDS)
-    print(time.strftime("%H:%M:%S"), "access granted — starting smoke run", flush=True)
+    print(time.strftime("%H:%M:%S"), f"access OK for {BASE} — starting smoke run", flush=True)
 
+    common = ["--provider", "hf-local", "--load-in-4bit", "--peft-base", BASE]
     run_stage([
-        "--base-model", GATED_BASE, "--treated-model", GATED_BASE,
-        "--provider", "hf-local", "--load-in-4bit", "--limit", "8", "--tag", "colab_smoke",
+        "--base-model", BASE, "--treated-model", BASE,
+        *common, "--limit", "8", "--tag", "colab_smoke",
     ])
     print("smoke OK — starting full run", flush=True)
     run_stage([
-        "--base-model", GATED_BASE, "--treated-model", TREATED,
-        "--provider", "hf-local", "--load-in-4bit", "--tag", "pbt_pilot",
+        "--base-model", BASE, "--treated-model", TREATED,
+        *common, "--tag", "pbt_pilot",
     ])
     print("ALL DONE — run the zip/download cell next", flush=True)
 

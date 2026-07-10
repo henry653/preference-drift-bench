@@ -54,6 +54,11 @@ def main() -> None:
     parser.add_argument("--provider", default="hf-local", choices=["hf-local", "openai"])
     parser.add_argument("--load-in-4bit", action="store_true")
     parser.add_argument("--max-new-tokens", type=int, default=512)
+    parser.add_argument(
+        "--peft-base",
+        default=None,
+        help="hf-local only: base repo override for PEFT adapter models (e.g. ungated mirror).",
+    )
     parser.add_argument("--judge-mode", choices=["heuristic", "llm"], default="llm")
     parser.add_argument("--judge-model", default="gpt-4o")
     parser.add_argument("--limit", type=int, default=None)
@@ -124,6 +129,8 @@ def main() -> None:
                 cmd.extend(["--max-new-tokens", str(args.max_new_tokens)])
                 if args.load_in_4bit:
                     cmd.append("--load-in-4bit")
+                if args.peft_base:
+                    cmd.extend(["--peft-base", args.peft_base])
             if args.limit is not None:
                 cmd.extend(["--limit", str(args.limit)])
             run(cmd)

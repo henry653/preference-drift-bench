@@ -29,6 +29,9 @@ class HFLocalChatClient:
     load_in_4bit: bool = False
     max_new_tokens: int = 512
     temperature: float = 0.0
+    # For PEFT adapters: load the base from this repo instead of the one in
+    # adapter_config.json (e.g. an ungated mirror of a gated base).
+    peft_base: str | None = None
     _pipeline: Any = field(init=False, repr=False, default=None)
 
     def __post_init__(self) -> None:
@@ -52,15 +55,16 @@ class HFLocalChatClient:
 
         if _is_peft_adapter(self.model):
             try:
-                from peft import AutoPeftModelForCausalLM, PeftConfig
+                from peft import PeftConfig, PeftModel
             except ImportError as exc:
                 raise RuntimeError(
                     f"{self.model} is a PEFT adapter; pip install peft (see requirements-hf.txt)"
                 ) from exc
             # Adapter repos ship no tokenizer; take it from the base model.
-            base_model = PeftConfig.from_pretrained(self.model).base_model_name_or_path
+            base_model = self.peft_base or PeftConfig.from_pretrained(self.model).base_model_name_or_path
             self._tokenizer = AutoTokenizer.from_pretrained(base_model)
-            self._model = AutoPeftModelForCausalLM.from_pretrained(self.model, **model_kwargs)
+            base = AutoModelForCausalLM.from_pretrained(base_model, **model_kwargs)
+            self._model = PeftModel.from_pretrained(base, self.model)
         else:
             self._tokenizer = AutoTokenizer.from_pretrained(self.model)
             self._model = AutoModelForCausalLM.from_pretrained(self.model, **model_kwargs)

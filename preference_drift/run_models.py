@@ -103,6 +103,12 @@ def main() -> None:
     parser.add_argument("--temperature", type=float, default=0.0)
     parser.add_argument("--load-in-4bit", action="store_true", help="hf-local only: 4-bit NF4 quantization.")
     parser.add_argument("--max-new-tokens", type=int, default=512, help="hf-local only.")
+    parser.add_argument(
+        "--peft-base",
+        default=None,
+        help="hf-local only: base repo for PEFT adapters, overriding adapter_config.json "
+        "(e.g. an ungated mirror of a gated base).",
+    )
     args = parser.parse_args()
 
     load_dotenv()
@@ -120,6 +126,7 @@ def main() -> None:
             load_in_4bit=args.load_in_4bit,
             max_new_tokens=args.max_new_tokens,
             temperature=args.temperature,
+            peft_base=args.peft_base,
         )
     else:
         client = OpenAIChatClient(model=args.model, temperature=args.temperature)
